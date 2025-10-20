@@ -1,0 +1,104 @@
+import numpy as np
+import matplotlib.pyplot as plt
+import control as ctrl
+
+# --- Definición del sistema ---
+num = [3]
+den = [1, 2, 3]
+Gs = ctrl.tf(num, den)
+
+# --- Vector de tiempo total ---
+t = np.arange(0.1, 40.1, 0.1)   # 0.1:0.1:40
+N = len(t)
+Nseg = N // 4
+
+if N % 4 != 0:
+    raise ValueError("El número de muestras no es divisible por 4. Ajusta el paso o los límites de tiempo.")
+
+# --- Construcción de los 4 tramos ---
+t1 = np.linspace(0, 10, Nseg)
+y1 = t1.copy()
+
+y2 = np.ones(Nseg) * 15
+
+t3 = np.linspace(0, 10, Nseg)
+y3 = 15 + 15 * np.sin(2 * np.pi * 0.1 * t3)
+
+t4 = np.linspace(0, 10, Nseg)
+y4 = np.linspace(y3[-1], 10, Nseg)
+
+# --- Unir tramos y tiempo total ---
+u = np.concatenate([y1, y2, y3, y4])
+t_total = np.linspace(0, 40, len(u))
+
+# --- Simular respuesta ---
+resp = ctrl.forced_response(Gs, T=t_total, U=u)
+
+# --- Extraer t_out y y_out de forma robusta ---
+t_out = None
+y_out = None
+
+# Caso TimeResponseData
+if hasattr(resp, 'time'):
+    t_out = np.asarray(resp.time)
+    # intentar distintos nombres posibles para las salidas
+    for attr in ('outputs', 'y', 'yout', 'outputs'):
+        if hasattr(resp, attr):
+            y_out = np.asarray(getattr(resp, attr))
+            break
+    # Si no encontramos con los nombres comunes, intentar índice
+    if y_out is None:
+        try:
+            # algunos objetos permiten indexing como resp[1]
+            y_out = np.asarray(resp[1])
+        except Exception:
+            pass
+
+# Caso tupla/lista
+elif isinstance(resp, (tuple, list)):
+    if len(resp) == 3:
+        t_out = np.asarray(resp[0])
+        y_out = np.asarray(resp[1])
+    elif len(resp) == 2:
+        a, b = resp
+        # si el primero tiene la misma longitud que t_total, considerarlo T
+        if isinstance(a, np.ndarray) and len(a) == len(t_total):
+            t_out, y_out = np.asarray(a), np.asarray(b)
+        elif isinstance(b, np.ndarray) and len(b) == len(t_total):
+            t_out, y_out = np.asarray(b), np.asarray(a)
+        else:
+            # fallback: asumir (T, y)
+            t_out, y_out = np.asarray(a), np.asarray(b)
+
+# Si aún no se extrajeron, error claro
+if t_out is None or y_out is None:
+    raise RuntimeError("No se pudieron extraer time/output de la respuesta. Tipo de 'resp': {}".format(type(resp)))
+
+# --- Asegurar que y_out es un vector 1D si la salida es SISO ---
+y_out = np.asarray(y_out)
+if y_out.ndim == 2:
+    # Si salida viene como (n_outputs, n_points) o (n_points, n_outputs)
+    if y_out.shape[0] == 1:
+        y_out = y_out.flatten()
+    elif y_out.shape[1] == 1:
+        y_out = y_out.flatten()
+    else:
+        # múltiples salidas: tomar la primera salida (ajusta si necesitas otra)
+        y_out = y_out[0, :] if y_out.shape[0] < y_out.shape[1] else y_out[:, 0]
+
+# --- (Opcional) comprobar longitudes ---
+if len(t_out) != len(y_out):
+    # Si no coinciden, intentar interpolar o re-muestrear; aquí mostramos advertencia
+    print("Advertencia: t_out y y_out tienen longitudes distintas: {}, {}".format(len(t_out), len(y_out)))
+
+# --- Graficar ---
+plt.figure(figsize=(9,5))
+plt.plot(t_out, y_out, '-', linewidth=1.5, label='Respuesta del sistema')
+plt.plot(t_total, u, '--', linewidth=1.2, label='Señal arbitraria (entrada)')
+plt.xlabel('Tiempo (s)')
+plt.ylabel('Amplitud')
+plt.title('Entrada y salida del sistema (tramos)')
+plt.legend()
+plt.grid(True)
+plt.tight_layout()
+plt.show()
